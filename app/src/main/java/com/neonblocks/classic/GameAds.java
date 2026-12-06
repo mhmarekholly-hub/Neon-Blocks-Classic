@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Bundle;
 import com.google.android.ump.ConsentInformation;
 import com.google.android.ump.ConsentRequestParameters;
 import com.google.android.ump.UserMessagingPlatform;
@@ -16,14 +17,16 @@ import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.AdError;
+import com.google.android.gms.ads.AgeRestrictedTreatment;
+import com.google.ads.mediation.admob.AdMobAdapter;
 
-/** Demo ads only. Release makes no SDK initialization or ad requests. */
+/** Post-game interstitials; debug always uses Google's demo unit. */
 final class GameAds {
     private final Activity activity;
     private InterstitialAd ready;
     private long loadedAt;
     private boolean showing, destroyed, loading, eligible;
-    private boolean adult, initialized, consentBusy, consentChecked;
+    private boolean ageSelected, adult, initialized, consentBusy, consentChecked;
     private int generation;
     private final ConsentInformation consent;
     private final BiConsumer<Boolean, Boolean> state;
@@ -35,17 +38,12 @@ final class GameAds {
     }
 
     private boolean allowed() {
-        return BuildConfig.DEBUG && adult && consentChecked && !consentBusy && consent.canRequestAds();
+        return ageSelected && consentChecked && !consentBusy && consent.canRequestAds();
     }
 
     private void initialize() {
         if (!allowed() || initialized || destroyed) return;
         initialized = true;
-        // Demo requests remain conservative even for adults during preparation.
-        MobileAds.setRequestConfiguration(new RequestConfiguration.Builder()
-            .setTagForChildDirectedTreatment(RequestConfiguration.TAG_FOR_CHILD_DIRECTED_TREATMENT_TRUE)
-            .setTagForUnderAgeOfConsent(RequestConfiguration.TAG_FOR_UNDER_AGE_OF_CONSENT_TRUE)
-            .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build());
         new Thread(() -> MobileAds.initialize(activity, status -> activity.runOnUiThread(this::load))).start();
     }
 
@@ -53,30 +51,44 @@ final class GameAds {
         if (!allowed() || destroyed || loading || ready != null) return;
         final int requestGeneration = generation;
         loading = true;
-        InterstitialAd.load(activity, "ca-app-pub-3940256099942544/1033173712",
-            new AdRequest.Builder().build(), new InterstitialAdLoadCallback() {
+        // Contextual/non-personalized ads for every audience; age treatment below
+        // independently restricts processing for children and unknown ages.
+        Bundle extras = new Bundle();
+        extras.putString("npa", "1");
+        InterstitialAd.load(activity, BuildConfig.INTERSTITIAL_AD_UNIT_ID,
+            new AdRequest.Builder().addNetworkExtrasBundle(AdMobAdapter.class, extras).build(), new InterstitialAdLoadCallback() {
                 @Override public void onAdLoaded(InterstitialAd ad) {
+                    if (requestGeneration != generation) return;
                     loading = false;
                     if (!destroyed && requestGeneration == generation && allowed()) { ready = ad; loadedAt = SystemClock.elapsedRealtime(); }
                 }
-                @Override public void onAdFailedToLoad(LoadAdError error) { loading = false; }
+                @Override public void onAdFailedToLoad(LoadAdError error) {
+                    if (requestGeneration == generation) loading = false;
+                }
             });
     }
 
     void message(String event) {
         if (destroyed) return;
-        if ("age:restricted".equals(event)) {
-            adult = false; generation++; ready = null; eligible = false; consentChecked = false;
-            consentBusy = false; state.accept(false, false); return;
-        }
-        if ("age:adult".equals(event)) {
-            if (!adult) { adult = true; requestConsent(); }
+        if ("age:restricted".equals(event) || "age:adult".equals(event)) {
+            boolean nextAdult = "age:adult".equals(event);
+            // The one-time neutral age choice is immutable in this Activity.
+            // Reject repeated/conflicting bridge messages rather than downgrade
+            // the protections of an already initialized child session.
+            if (ageSelected) return;
+            ageSelected = true; adult = nextAdult;
+            MobileAds.setRequestConfiguration(new RequestConfiguration.Builder()
+                .setAgeRestrictedTreatment(adult ? AgeRestrictedTreatment.UNSPECIFIED : AgeRestrictedTreatment.CHILD)
+                .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G).build());
+            requestConsent();
             return;
         }
         if ("privacy".equals(event)) {
             if (!adult || consentBusy || consent.getPrivacyOptionsRequirementStatus() != ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED) return;
-            ready = null; generation++; eligible = false; consentBusy = true;
-            UserMessagingPlatform.showPrivacyOptionsForm(activity, error -> finishConsent(error != null));
+            ready = null; final int attempt = ++generation; loading = false; eligible = false; consentBusy = true;
+            UserMessagingPlatform.showPrivacyOptionsForm(activity, error -> {
+                if (!destroyed && generation == attempt) finishConsent(error != null);
+            });
             return;
         }
         if ("started".equals(event)) { eligible = true; load(); return; }
@@ -105,19 +117,24 @@ final class GameAds {
                 state.accept(false, true);
             }
         }, 20000);
-        consent.requestConsentInfoUpdate(activity, new ConsentRequestParameters.Builder().build(), () -> {
-            if (destroyed || generation != attempt || !adult) return;
+        consent.requestConsentInfoUpdate(activity, new ConsentRequestParameters.Builder()
+            .setTagForUnderAgeOfConsent(!adult).build(), () -> {
+            if (destroyed || generation != attempt) return;
+            // UMP must not ask children/unknown ages for adult advertising consent.
+            if (!adult) { finishConsent(false); return; }
             if (!activity.hasWindowFocus()) { finishConsent(true); return; }
             // Invalidate the network timeout before a person interacts with the form.
-            generation++;
-            UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity, error -> finishConsent(error != null));
+            final int formAttempt = ++generation;
+            UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity, error -> {
+                if (!destroyed && generation == formAttempt) finishConsent(error != null);
+            });
         }, error -> { if (!destroyed && generation == attempt) finishConsent(true); });
     }
 
     private void finishConsent(boolean error) {
         if (destroyed) return;
         consentBusy = false;
-        // Fail closed on errors in this preparatory version, even with cached consent.
+        // Fail closed on errors, even with cached consent.
         consentChecked = !error;
         state.accept(adult && consent.getPrivacyOptionsRequirementStatus() == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED, error);
         initialize();

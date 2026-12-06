@@ -19,3 +19,15 @@ Pred ostrými reklamami zostáva overenie na zariadení, finálne zásady, aktiv
 
 Oficiálny postup UMP: https://developers.google.com/admob/android/privacy.
 Verejné zásady pre AdMob: https://mhmarekholly-hub.github.io/Neon-Blocks-Classic/privacy/ (HTTPS, overené bez prihlásenia 11. 11. 2026).
+# Aktuálna príprava 1.0.9 (10) — 6. 12. 2026
+
+Tento stav nahrádza staršie poznámky o vypnutých reklamách nižšie. Majiteľ schválil reklamu po skončení hry pre všetky vekové skupiny. Release používa jednotku `ca-app-pub-5170449946501129/5027170706`, debug vždy Google demo. Nežiadať používateľa, aby klikal na produkčné reklamy pri skúške.
+
+- Pred voľbou veku žiadna inicializácia reklám. Všetci do 18 rokov a neuvedený vek: `AgeRestrictedTreatment.CHILD`, UMP under-age flag, žiadny dospelý formulár. Dospelí: UMP formulár podľa potreby. Bez úspešnej kontroly a `canRequestAds()` žiadna reklama.
+- Všetky požiadavky: hodnotenie G, `npa=1`, AD_ID odstránené, žiadne mediation adaptéry. Požiadavky veku sa nastavia pred inicializáciou SDK. Vekový režim je v rámci Activity nemenný.
+- Len pripravená reklama priamo pri gameOver. Žiadne oneskorené zobrazenie, menu, návrat z pozadia či reklama staršia ako hodinu. Pri výpadku siete možno hrať.
+- Pred verejným vydaním overiť AdMob prepojenie s Play aplikáciou, schválenie aplikácie/ad unit, prípadné overenie app-ads.txt a rodinné nastavenia (vhodný obsah, možnosť zavretia reklamy podľa Families, žiadne neschválené reklamné zdroje). Externé nastavenia účtu neboli týmto commitom zmenené.
+- V Play Console zmeniť reklamy na Áno a znovu prejsť Cieľové publikum/Reklamy. Aktualizovať Data safety: AdMob môže zbierať a zdieľať približnú polohu z IP, interakcie s aplikáciou/reklamou, diagnostiku a zariadenie/iné ID (napr. App Set ID), aj pri nepersonalizovaných reklamách. Nezamieňať tieto ID s odstráneným Android AD_ID. Účely podľa SDK: reklama, analytika, prevencia podvodov. Tieto údaje nemožno všetky označiť ako voliteľné iba preto, že rebríček je voliteľný. Osobitne preveriť UMP. Verejná politika obsahuje údaje pre starú 1.0.8 aj novú 1.0.9.
+- Najprv interný test novej verzie: všetky vekové voľby (oddelená čistá testovacia inštalácia), formulár pre dospelých, detský režim bez dospelého formulára, zlyhanie siete, návrat z reklamy, pause/restore a rebríček. Automatické skúšky nepokrývajú obsah živých kreatív ani stav AdMob účtu.
+
+Zdroje: https://developers.google.com/admob/android/targeting ; https://developers.google.com/admob/android/privacy/gdpr ; https://developers.google.com/admob/android/privacy/play-data-disclosure ; https://support.google.com/admob/answer/6223431 ; https://support.google.com/googleplay/android-developer/answer/12955712

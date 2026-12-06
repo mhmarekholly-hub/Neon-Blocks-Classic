@@ -39,7 +39,7 @@ const t=i=>(labels[document.documentElement.lang]||labels.en)[i];
 // Android's native select popup may temporarily take window focus. A resulting
 // menu refresh must not replace its option nodes or reset its current selection.
 $('ageLanguage').innerHTML=$('language').innerHTML;
-function send(){busy=age==='adult'&&!!window.NeonAdsBridge;render();window.NeonAdsBridge?.postMessage('age:'+(age==='adult'?'adult':'restricted'))}
+function send(){if(age===null){render();return}busy=!!window.NeonAdsBridge;render();window.NeonAdsBridge?.postMessage('age:'+(age==='adult'?'adult':'restricted'))}
 function render(){
  if($('ageLanguage').value!==$('language').value)$('ageLanguage').value=$('language').value;
  $('ageLanguageLabel').textContent='🌐 '+$('languageLabel').textContent;
